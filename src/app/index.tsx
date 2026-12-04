@@ -1,6 +1,14 @@
+import * as LocalAuthentication from "expo-local-authentication";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  Alert,
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import ShiftPinVault from "../components/ShiftPinVault";
 import { useAuth } from "../context/AuthContext";
 
@@ -8,11 +16,61 @@ export default function HomeScreen() {
   const router = useRouter();
   const { user, signOut } = useAuth();
   const [pinModalVisible, setPinModalVisible] = useState(false);
+  const [authenticating, setAuthenticating] = useState(false);
 
   const kasirName =
     user?.user_metadata?.callsign ||
     user?.email?.split("@")[0] ||
     "Kasir Aktif";
+
+  // VERIFIKASI BIOMETRIK SEBELUM MASUK KE ADMIN MODE (expo-local-authentication)
+  const handleOpenAdminMode = async () => {
+    if (authenticating) return;
+
+    // Fallback khusus jika dibuka di Web Browser saat testing UI
+    if (Platform.OS === "web") {
+      router.push("/admin" as any);
+      return;
+    }
+
+    setAuthenticating(true);
+    try {
+      const hasHardware = await LocalAuthentication.hasHardwareAsync();
+      const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+
+      if (!hasHardware || !isEnrolled) {
+        Alert.alert(
+          "Info Keamanan",
+          "Perangkat belum mengaktifkan Face ID / Sidik Jari. Melanjutkan ke Admin Mode.",
+        );
+        router.push("/admin" as any);
+        return;
+      }
+
+      const result = await LocalAuthentication.authenticateAsync({
+        promptMessage: "Verifikasi Biometrik Admin THRIFTKASIR",
+        cancelLabel: "Batal",
+        fallbackLabel: "Gunakan Passcode HP",
+        disableDeviceFallback: false,
+      });
+
+      if (result.success) {
+        router.push("/admin" as any);
+      } else {
+        Alert.alert(
+          "Akses Ditolak",
+          "Autentikasi Face ID / Sidik Jari dibatalkan atau gagal.",
+        );
+      }
+    } catch (err: any) {
+      Alert.alert(
+        "Error Biometrik",
+        err?.message || "Gagal memverifikasi identitas perangkat.",
+      );
+    } finally {
+      setAuthenticating(false);
+    }
+  };
 
   return (
     <View style={styles.container}>
@@ -69,16 +127,19 @@ export default function HomeScreen() {
           </Text>
         </TouchableOpacity>
 
-        {/* TOMBOL ADMIN MODE */}
+        {/* TOMBOL ADMIN MODE (DILINDUNGI BIOMETRIK) */}
         <TouchableOpacity
-          style={styles.adminBtn}
-          onPress={() => router.push("/admin" as any)}
+          style={[styles.adminBtn, authenticating && { opacity: 0.7 }]}
+          onPress={handleOpenAdminMode}
+          disabled={authenticating}
           activeOpacity={0.85}
         >
-          <Text style={styles.btnIcon}>⚙️</Text>
-          <Text style={styles.btnTitle}>Admin Mode</Text>
+          <Text style={styles.btnIcon}>🛡️</Text>
+          <Text style={styles.btnTitle}>
+            {authenticating ? "Memverifikasi Biometrik..." : "Admin Mode"}
+          </Text>
           <Text style={styles.btnDesc}>
-            Kelola stok pakaian thrift (Cloud RLS) & hapus barang
+            Verifikasi Face ID / Sidik Jari • Kelola stok Cloud RLS
           </Text>
         </TouchableOpacity>
       </View>
