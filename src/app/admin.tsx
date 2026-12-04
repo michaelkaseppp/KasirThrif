@@ -1,8 +1,12 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { CameraType, CameraView, useCameraPermissions } from "expo-camera";
 import { useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -13,6 +17,8 @@ import {
 } from "react-native";
 import { useAuth } from "../context/AuthContext";
 import { supabase } from "../lib/supabase";
+
+const PHOTO_STORAGE_KEY = "@thriftkasir_item_photos";
 
 export interface ThriftItem {
   id: string;
@@ -38,6 +44,71 @@ export default function AdminScreen() {
   const [category, setCategory] = useState("");
   const [price, setPrice] = useState("");
   const [size, setSize] = useState("");
+
+  // STATE & REF UNTUK EXPO-CAMERA (MODUL 5)
+  const [permission, requestPermission] = useCameraPermissions();
+  const [facing, setFacing] = useState<CameraType>("back");
+  const [cameraVisible, setCameraVisible] = useState(false);
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [itemPhotos, setItemPhotos] = useState<Record<string, string>>({});
+  const cameraRef = useRef<CameraView | null>(null);
+
+  // MUAT DAFTAR FOTO PRODUK YANG TERSIMPAN DI PERANGKAT
+  useEffect(() => {
+    AsyncStorage.getItem(PHOTO_STORAGE_KEY)
+      .then((raw) => {
+        if (raw) setItemPhotos(JSON.parse(raw));
+      })
+      .catch(() => {});
+  }, []);
+
+  // BUKA MODAL KAMERA DENGAN PENGECEKAN PERMISSION
+  const handleOpenCamera = async () => {
+    if (!permission) return;
+
+    if (!permission.granted) {
+      const response = await requestPermission();
+      if (!response.granted) {
+        Alert.alert(
+          "Izin Kamera Ditolak",
+          "Aktifkan izin kamera pada pengaturan perangkat untuk memotret produk thrift.",
+        );
+        return;
+      }
+    }
+
+    setCameraVisible(true);
+  };
+
+  // GANTI KAMERA DEPAN / BELAKANG
+  const toggleCameraFacing = () => {
+    setFacing((current) => (current === "back" ? "front" : "back"));
+  };
+
+  // AMBIL FOTO PRODUK DARI CAMERAVIEW
+  const handleTakePhoto = async () => {
+    if (!cameraRef.current || capturing) return;
+
+    setCapturing(true);
+    try {
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 0.7,
+      });
+
+      if (photo?.uri) {
+        setPhotoUri(photo.uri);
+        setCameraVisible(false);
+      }
+    } catch (err: any) {
+      Alert.alert(
+        "Gagal Mengambil Foto",
+        err?.message || "Terjadi kesalahan kamera.",
+      );
+    } finally {
+      setCapturing(false);
+    }
+  };
 
   // 1. READ (SELECT) DARI SUPABASE DENGAN PROTEKSI RLS
   const fetchCloudCatalog = useCallback(async () => {
@@ -66,7 +137,7 @@ export default function AdminScreen() {
     fetchCloudCatalog();
   };
 
-  // 2. CREATE (INSERT) BARANG THRIFT KE SUPABASE
+  // 2. CREATE (INSERT) BARANG THRIFT KE SUPABASE + SIMPAN URI FOTO
   const handleAddProduct = async () => {
     if (!title.trim() || !category.trim() || !price.trim() || !size.trim()) {
       Alert.alert(
@@ -84,26 +155,40 @@ export default function AdminScreen() {
 
     setSubmitting(true);
     try {
-      const { error } = await supabase.from("thrift_items").insert([
-        {
-          user_id: user?.id,
-          title: title.trim(),
-          category: category.trim(),
-          price: numericPrice,
-          size: size.trim().toUpperCase(),
-          material: "Cotton Premium",
-          condition: "Grade A",
-        },
-      ]);
+      const { data, error } = await supabase
+        .from("thrift_items")
+        .insert([
+          {
+            user_id: user?.id,
+            title: title.trim(),
+            category: category.trim(),
+            price: numericPrice,
+            size: size.trim().toUpperCase(),
+            material: "Cotton Premium",
+            condition: "Grade A",
+          },
+        ])
+        .select();
 
       if (error) throw error;
+
+      const newItemId = data?.[0]?.id;
+      if (newItemId && photoUri) {
+        const updatedPhotos = { ...itemPhotos, [String(newItemId)]: photoUri };
+        setItemPhotos(updatedPhotos);
+        await AsyncStorage.setItem(
+          PHOTO_STORAGE_KEY,
+          JSON.stringify(updatedPhotos),
+        );
+      }
 
       setTitle("");
       setCategory("");
       setPrice("");
       setSize("");
+      setPhotoUri(null);
       fetchCloudCatalog();
-      Alert.alert("Berhasil", "Barang thrift tersimpan ke Cloud Catalog!");
+      Alert.alert("Berhasil", "Barang thrift & foto tersimpan ke katalog!");
     } catch (err: any) {
       Alert.alert("Gagal Menyimpan", err.message);
     } finally {
@@ -172,9 +257,19 @@ export default function AdminScreen() {
     }
   };
 
-  // 4. DELETE BARANG DARI CLOUD SUPABASE
+  // 4. DELETE BARANG DARI CLOUD SUPABASE + BERSIHKAN FOTO LOKAL
   const handleDeleteProduct = async (id: string) => {
     setProducts((prev) => prev.filter((item) => item.id !== id));
+
+    if (itemPhotos[String(id)]) {
+      const updatedPhotos = { ...itemPhotos };
+      delete updatedPhotos[String(id)];
+      setItemPhotos(updatedPhotos);
+      AsyncStorage.setItem(
+        PHOTO_STORAGE_KEY,
+        JSON.stringify(updatedPhotos),
+      ).catch(() => {});
+    }
 
     try {
       const { error } = await supabase
@@ -193,7 +288,7 @@ export default function AdminScreen() {
       {/* HEADER CRIMSON */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>
-          ⚙️ Dashboard Admin (Cloud RLS & API)
+          ⚙️ Dashboard Admin (Cloud RLS & Camera)
         </Text>
       </View>
 
@@ -254,6 +349,34 @@ export default function AdminScreen() {
             autoCapitalize="characters"
           />
 
+          {/* TOMBOL & PREVIEW FOTO PRODUK (EXPO-CAMERA) */}
+          <TouchableOpacity
+            style={styles.cameraBtn}
+            onPress={handleOpenCamera}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.cameraBtnText}>
+              {photoUri
+                ? "📸 Ambil Ulang Foto Produk"
+                : "📷 Ambil Foto Produk (Kamera)"}
+            </Text>
+          </TouchableOpacity>
+
+          {photoUri && (
+            <View style={styles.previewBox}>
+              <Image source={{ uri: photoUri }} style={styles.previewImage} />
+              <View style={styles.previewMeta}>
+                <Text style={styles.previewTitle}>Foto Produk Siap</Text>
+                <Text style={styles.previewSub} numberOfLines={1}>
+                  {photoUri}
+                </Text>
+                <TouchableOpacity onPress={() => setPhotoUri(null)}>
+                  <Text style={styles.removePhotoText}>Hapus Foto</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
           <TouchableOpacity
             style={[styles.addBtn, submitting && { opacity: 0.6 }]}
             onPress={handleAddProduct}
@@ -289,6 +412,13 @@ export default function AdminScreen() {
         ) : (
           products.map((item) => (
             <View key={item.id} style={styles.itemCard}>
+              {itemPhotos[String(item.id)] && (
+                <Image
+                  source={{ uri: itemPhotos[String(item.id)] }}
+                  style={styles.itemThumb}
+                />
+              )}
+
               <View style={styles.itemInfo}>
                 <Text style={styles.itemTitle}>{item.title}</Text>
                 <Text style={styles.itemMeta}>
@@ -331,6 +461,48 @@ export default function AdminScreen() {
           <Text style={styles.backBtnText}>← Kembali Ke Menu Utama</Text>
         </TouchableOpacity>
       </ScrollView>
+
+      {/* MODAL FULLSCREEN CAMERAVIEW */}
+      <Modal
+        visible={cameraVisible}
+        animationType="slide"
+        onRequestClose={() => setCameraVisible(false)}
+      >
+        <View style={styles.cameraContainer}>
+          <CameraView ref={cameraRef} style={{ flex: 1 }} facing={facing} />
+
+          <View style={styles.cameraTopBar}>
+            <Text style={styles.cameraHint}>
+              Mode Kamera: {facing === "back" ? "Belakang" : "Depan"}
+            </Text>
+            <TouchableOpacity
+              style={styles.closeCameraBtn}
+              onPress={() => setCameraVisible(false)}
+            >
+              <Text style={styles.closeCameraText}>✕ Tutup</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.cameraControls}>
+            <TouchableOpacity
+              style={styles.flipBtn}
+              onPress={toggleCameraFacing}
+            >
+              <Text style={styles.controlText}>🔄 Flip Kamera</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.shutterBtn}
+              onPress={handleTakePhoto}
+              disabled={capturing}
+            >
+              <Text style={styles.shutterText}>
+                {capturing ? "Menyimpan..." : "📸 Jepret Foto"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -392,6 +564,53 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginBottom: 10,
   },
+  cameraBtn: {
+    backgroundColor: "#0f172a",
+    paddingVertical: 11,
+    borderRadius: 10,
+    alignItems: "center",
+    marginBottom: 10,
+  },
+  cameraBtnText: {
+    color: "#f8fafc",
+    fontWeight: "700",
+    fontSize: 13,
+  },
+  previewBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#f8fafc",
+    borderWidth: 1,
+    borderColor: "#cbd5e1",
+    borderRadius: 10,
+    padding: 8,
+    marginBottom: 10,
+    gap: 10,
+  },
+  previewImage: {
+    width: 64,
+    height: 64,
+    borderRadius: 8,
+    backgroundColor: "#e2e8f0",
+  },
+  previewMeta: {
+    flex: 1,
+  },
+  previewTitle: {
+    color: "#0f172a",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  previewSub: {
+    color: "#64748b",
+    fontSize: 11,
+    marginVertical: 2,
+  },
+  removePhotoText: {
+    color: "#dc2626",
+    fontSize: 12,
+    fontWeight: "700",
+  },
   addBtn: {
     backgroundColor: "#e11d48",
     paddingVertical: 13,
@@ -434,6 +653,13 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     borderWidth: 1,
     borderColor: "#e2e8f0",
+  },
+  itemThumb: {
+    width: 52,
+    height: 52,
+    borderRadius: 8,
+    marginRight: 10,
+    backgroundColor: "#e2e8f0",
   },
   itemInfo: {
     flex: 1,
@@ -497,6 +723,72 @@ const styles = StyleSheet.create({
   backBtnText: {
     color: "#ffffff",
     fontWeight: "700",
+    fontSize: 14,
+  },
+  cameraContainer: {
+    flex: 1,
+    backgroundColor: "#000000",
+  },
+  cameraTopBar: {
+    position: "absolute",
+    top: 48,
+    left: 16,
+    right: 16,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  cameraHint: {
+    color: "#ffffff",
+    backgroundColor: "rgba(15, 23, 42, 0.75)",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  closeCameraBtn: {
+    backgroundColor: "#dc2626",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  closeCameraText: {
+    color: "#ffffff",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  cameraControls: {
+    position: "absolute",
+    bottom: 36,
+    left: 20,
+    right: 20,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  flipBtn: {
+    flex: 1,
+    backgroundColor: "#334155",
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+  shutterBtn: {
+    flex: 1.4,
+    backgroundColor: "#e11d48",
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+  controlText: {
+    color: "#ffffff",
+    fontWeight: "700",
+    fontSize: 14,
+  },
+  shutterText: {
+    color: "#ffffff",
+    fontWeight: "800",
     fontSize: 14,
   },
 });

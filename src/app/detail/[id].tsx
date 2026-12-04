@@ -1,5 +1,16 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import {
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+
+const PHOTO_STORAGE_KEY = "@thriftkasir_item_photos";
 
 export default function DetailScreen() {
   const router = useRouter();
@@ -11,6 +22,25 @@ export default function DetailScreen() {
   const size = (params.size as string) || "L";
   const material = (params.material as string) || "Heavy Denim 14oz";
   const condition = (params.condition as string) || "Grade A (No Minus)";
+
+  const [photoUri, setPhotoUri] = useState<string | null>(
+    (params.photoUri as string) || null,
+  );
+
+  useEffect(() => {
+    if (!params.id) return;
+
+    AsyncStorage.getItem(PHOTO_STORAGE_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed: Record<string, string> = JSON.parse(raw);
+        const savedUri = parsed[String(params.id)];
+        if (savedUri) {
+          setPhotoUri(savedUri);
+        }
+      })
+      .catch(() => {});
+  }, [params.id]);
 
   return (
     <View style={styles.container}>
@@ -35,6 +65,21 @@ export default function DetailScreen() {
 
         {/* Card Main Info */}
         <View style={styles.mainCard}>
+          {photoUri && (
+            <View style={styles.photoWrapper}>
+              <Image
+                source={{ uri: photoUri }}
+                style={styles.productImage}
+                resizeMode="cover"
+              />
+              <View style={styles.photoBadge}>
+                <Text style={styles.photoBadgeText}>
+                  📸 Foto Asli Produk (Kamera Kasir)
+                </Text>
+              </View>
+            </View>
+          )}
+
           <Text style={styles.productTitle}>{title}</Text>
           <Text style={styles.productPrice}>
             Rp {price.toLocaleString("id-ID")}
@@ -112,6 +157,26 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1,
     borderColor: "#e2e8f0",
+  },
+  photoWrapper: {
+    marginBottom: 14,
+    borderRadius: 8,
+    overflow: "hidden",
+    backgroundColor: "#e2e8f0",
+  },
+  productImage: {
+    width: "100%",
+    height: 220,
+  },
+  photoBadge: {
+    backgroundColor: "#0f172a",
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+  },
+  photoBadgeText: {
+    color: "#38bdf8",
+    fontSize: 11,
+    fontWeight: "bold",
   },
   productTitle: { fontSize: 20, fontWeight: "bold", color: "#0f172a" },
   productPrice: {
