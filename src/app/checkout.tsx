@@ -1,4 +1,6 @@
+import * as Print from "expo-print";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import * as Sharing from "expo-sharing";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -48,6 +50,7 @@ export default function CheckoutScreen() {
 
   const [isPaid, setIsPaid] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [receiptNo, setReceiptNo] = useState("");
   const [receiptTime, setReceiptTime] = useState("");
 
@@ -76,14 +79,202 @@ export default function CheckoutScreen() {
     fetchTransactions();
   }, [fetchTransactions]);
 
+  // GENERATOR TEMPLATE HTML UNTUK STRUK PDF (EXPO-PRINT)
+  const buildReceiptHtml = (payload: {
+    no: string;
+    time: string;
+    items?: CartItem[];
+    summaryFallback?: string;
+    totalCount: number;
+    amount: number;
+  }) => {
+    const kasirLabel =
+      user?.user_metadata?.callsign || user?.email || "Kasir Aktif";
+
+    const itemsRows =
+      payload.items && payload.items.length > 0
+        ? payload.items
+            .map(
+              (item) => `
+              <tr>
+                <td style="padding: 6px 0; border-bottom: 1px dashed #cbd5e1;">
+                  <strong>${item.title}</strong><br/>
+                  <span style="font-size: 11px; color: #64748b;">Size: ${item.size} | Kategori: ${item.category}</span>
+                </td>
+                <td style="padding: 6px 0; border-bottom: 1px dashed #cbd5e1; text-align: right; font-weight: bold;">
+                  Rp ${Number(item.price).toLocaleString("id-ID")}
+                </td>
+              </tr>`,
+            )
+            .join("")
+        : `
+          <tr>
+            <td style="padding: 6px 0; border-bottom: 1px dashed #cbd5e1;">
+              <strong>${payload.summaryFallback || "Paket Pakaian Thrift"}</strong><br/>
+              <span style="font-size: 11px; color: #64748b;">Total ${payload.totalCount} Pcs</span>
+            </td>
+            <td style="padding: 6px 0; border-bottom: 1px dashed #cbd5e1; text-align: right; font-weight: bold;">
+              Rp ${Number(payload.amount).toLocaleString("id-ID")}
+            </td>
+          </tr>`;
+
+    return `
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <style>
+            body {
+              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+              padding: 24px;
+              color: #0f172a;
+            }
+            .receipt-box {
+              max-width: 420px;
+              margin: 0 auto;
+              border: 1px solid #cbd5e1;
+              border-radius: 12px;
+              padding: 20px;
+            }
+            .title {
+              text-align: center;
+              font-size: 20px;
+              font-weight: 900;
+              margin: 0;
+            }
+            .subtitle {
+              text-align: center;
+              font-size: 11px;
+              color: #64748b;
+              margin: 4px 0 14px 0;
+            }
+            .divider {
+              border-top: 1px dashed #94a3b8;
+              margin: 12px 0;
+            }
+            .meta-table, .items-table {
+              width: 100%;
+              border-collapse: collapse;
+              font-size: 13px;
+            }
+            .meta-table td {
+              padding: 3px 0;
+            }
+            .total-row {
+              font-size: 16px;
+              font-weight: 800;
+              color: #16a34a;
+            }
+            .footer {
+              text-align: center;
+              font-size: 11px;
+              color: #64748b;
+              margin-top: 16px;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="receipt-box">
+            <h1 class="title">THRIFTKASIR STORE</h1>
+            <p class="subtitle">Official Thrift Store Kasir System (Cloud Verified)</p>
+
+            <div class="divider"></div>
+
+            <table class="meta-table">
+              <tr>
+                <td style="color:#64748b;">No. Transaksi</td>
+                <td style="text-align:right; font-weight:bold;">${payload.no}</td>
+              </tr>
+              <tr>
+                <td style="color:#64748b;">Waktu</td>
+                <td style="text-align:right; font-weight:bold;">${payload.time}</td>
+              </tr>
+              <tr>
+                <td style="color:#64748b;">Kasir</td>
+                <td style="text-align:right; font-weight:bold;">${kasirLabel}</td>
+              </tr>
+            </table>
+
+            <div class="divider"></div>
+
+            <p style="font-size: 11px; font-weight: bold; margin: 0 0 6px 0;">RINCIAN ITEM BELANJA</p>
+            <table class="items-table">
+              ${itemsRows}
+            </table>
+
+            <div class="divider"></div>
+
+            <table class="meta-table">
+              <tr>
+                <td style="font-weight: bold; font-size: 15px;">TOTAL BAYAR (${payload.totalCount} Pcs)</td>
+                <td style="text-align: right;" class="total-row">Rp ${Number(payload.amount).toLocaleString("id-ID")}</td>
+              </tr>
+            </table>
+
+            <div class="divider"></div>
+
+            <div class="footer">
+              <strong>*** TERIMA KASIH ***</strong><br/>
+              Struk digital sah diterbitkan oleh aplikasi THRIFTKASIR.
+            </div>
+          </div>
+        </body>
+      </html>
+    `;
+  };
+
+  // CETAK LANGSUNG / SIMPAN PDF MELALUI DIALOG PRINT PERANGKAT (EXPO-PRINT)
+  const handlePrintPdf = async (htmlContent: string) => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      await Print.printAsync({ html: htmlContent });
+    } catch (err: any) {
+      Alert.alert(
+        "Gagal Mencetak PDF",
+        err?.message || "Dialog cetak perangkat dibatalkan atau gagal.",
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  // RENDER FILE PDF LOKAL & BAGIKAN KE WHATSAPP / FILES (EXPO-PRINT + EXPO-SHARING)
+  const handleSharePdf = async (htmlContent: string, docNo: string) => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      const { uri } = await Print.printToFileAsync({ html: htmlContent });
+      const canShare = await Sharing.isAvailableAsync();
+
+      if (!canShare) {
+        Alert.alert(
+          "Fitur Share Tidak Tersedia",
+          `File PDF berhasil dibuat di: ${uri}`,
+        );
+        return;
+      }
+
+      await Sharing.shareAsync(uri, {
+        mimeType: "application/pdf",
+        dialogTitle: `Bagikan Struk ${docNo}`,
+        UTI: "com.adobe.pdf",
+      });
+    } catch (err: any) {
+      Alert.alert(
+        "Gagal Membagikan PDF",
+        err?.message || "Terjadi kesalahan saat membuat file PDF.",
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   // CREATE (INSERT) struk transaksi ke tabel transactions Supabase
   const handleCompletePayment = async () => {
     if (cartItems.length === 0) return;
     if (!user?.id) {
-      Alert.alert(
-        "Sesi Tidak Aktif",
-        "Silakan login ulang terlebih dahulu.",
-      );
+      Alert.alert("Sesi Tidak Aktif", "Silakan login ulang terlebih dahulu.");
       return;
     }
 
@@ -130,6 +321,17 @@ export default function CheckoutScreen() {
       fetchTransactions();
     }
   };
+
+  const currentReceiptHtml = useMemo(() => {
+    if (!isPaid) return "";
+    return buildReceiptHtml({
+      no: receiptNo,
+      time: receiptTime,
+      items: cartItems,
+      totalCount: cartItems.length,
+      amount: totalAmount,
+    });
+  }, [isPaid, receiptNo, receiptTime, cartItems, totalAmount]);
 
   return (
     <View style={styles.container}>
@@ -191,7 +393,7 @@ export default function CheckoutScreen() {
                 <ActivityIndicator color="#ffffff" size="small" />
               ) : (
                 <Text style={styles.btnText}>
-                  Selesai & Cetak Struk (Simpan Cloud)
+                  Selesai & Terbitkan Struk (Simpan Cloud)
                 </Text>
               )}
             </Pressable>
@@ -210,7 +412,7 @@ export default function CheckoutScreen() {
             </Pressable>
           </>
         ) : (
-          /* TAMPILAN STRUK DIGITAL RESMI */
+          /* TAMPILAN STRUK DIGITAL RESMI + AKSI PDF (EXPO-PRINT & EXPO-SHARING) */
           <View style={styles.receiptWrapper}>
             <View style={styles.receiptCard}>
               <Text style={styles.storeTitle}>🛍️ THRIFTKASIR STORE</Text>
@@ -263,6 +465,25 @@ export default function CheckoutScreen() {
               </Text>
             </View>
 
+            {/* TOMBOL PRINT & SHARE PDF (MODUL 5) */}
+            <View style={styles.pdfActionRow}>
+              <Pressable
+                style={[styles.printPdfBtn, exportingPdf && { opacity: 0.6 }]}
+                disabled={exportingPdf}
+                onPress={() => handlePrintPdf(currentReceiptHtml)}
+              >
+                <Text style={styles.btnText}>🖨️ Cetak PDF</Text>
+              </Pressable>
+
+              <Pressable
+                style={[styles.sharePdfBtn, exportingPdf && { opacity: 0.6 }]}
+                disabled={exportingPdf}
+                onPress={() => handleSharePdf(currentReceiptHtml, receiptNo)}
+              >
+                <Text style={styles.btnText}>📤 Share Struk PDF</Text>
+              </Pressable>
+            </View>
+
             <Pressable
               style={styles.greenBtn}
               onPress={() => router.replace("/customer")}
@@ -294,28 +515,49 @@ export default function CheckoutScreen() {
               </Text>
             </View>
           ) : (
-            history.map((trx) => (
-              <View key={trx.id} style={styles.historyCard}>
-                <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.historyNo}>
-                    {trx.receipt_no} • {trx.total_items} pcs
-                  </Text>
-                  <Text style={styles.historyItems} numberOfLines={1}>
-                    {trx.items_summary}
-                  </Text>
-                  <Text style={styles.historyAmount}>
-                    Rp {Number(trx.total_amount).toLocaleString("id-ID")}
-                  </Text>
-                </View>
+            history.map((trx) => {
+              const historyHtml = buildReceiptHtml({
+                no: trx.receipt_no,
+                time: new Date(trx.created_at).toLocaleString("id-ID"),
+                summaryFallback: trx.items_summary,
+                totalCount: trx.total_items,
+                amount: Number(trx.total_amount),
+              });
 
-                <Pressable
-                  style={styles.voidBtn}
-                  onPress={() => handleDeleteHistory(trx.id)}
-                >
-                  <Text style={styles.voidBtnText}>Hapus</Text>
-                </Pressable>
-              </View>
-            ))
+              return (
+                <View key={trx.id} style={styles.historyCard}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <Text style={styles.historyNo}>
+                      {trx.receipt_no} • {trx.total_items} pcs
+                    </Text>
+                    <Text style={styles.historyItems} numberOfLines={1}>
+                      {trx.items_summary}
+                    </Text>
+                    <Text style={styles.historyAmount}>
+                      Rp {Number(trx.total_amount).toLocaleString("id-ID")}
+                    </Text>
+                  </View>
+
+                  <View style={styles.historyActions}>
+                    <Pressable
+                      style={styles.pdfMiniBtn}
+                      onPress={() =>
+                        handleSharePdf(historyHtml, trx.receipt_no)
+                      }
+                    >
+                      <Text style={styles.pdfMiniBtnText}>PDF</Text>
+                    </Pressable>
+
+                    <Pressable
+                      style={styles.voidBtn}
+                      onPress={() => handleDeleteHistory(trx.id)}
+                    >
+                      <Text style={styles.voidBtnText}>Hapus</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })
           )}
         </View>
       </ScrollView>
@@ -383,6 +625,25 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: "center",
   },
+  pdfActionRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 10,
+  },
+  printPdfBtn: {
+    flex: 1,
+    backgroundColor: "#0284c7",
+    paddingVertical: 13,
+    borderRadius: 10,
+    alignItems: "center",
+  },
+  sharePdfBtn: {
+    flex: 1.2,
+    backgroundColor: "#2563eb",
+    paddingVertical: 13,
+    borderRadius: 10,
+    alignItems: "center",
+  },
   btnText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
   receiptWrapper: {
     backgroundColor: "#0b1329",
@@ -442,7 +703,12 @@ const styles = StyleSheet.create({
     borderColor: "#e2e8f0",
   },
   historyTitle: { fontSize: 15, fontWeight: "bold", color: "#0f172a" },
-  historySub: { fontSize: 11, color: "#64748b", marginTop: 2, marginBottom: 10 },
+  historySub: {
+    fontSize: 11,
+    color: "#64748b",
+    marginTop: 2,
+    marginBottom: 10,
+  },
   emptyHistory: { paddingVertical: 14, alignItems: "center" },
   emptyHistoryText: { color: "#94a3b8", fontSize: 12 },
   historyCard: {
@@ -461,6 +727,18 @@ const styles = StyleSheet.create({
     color: "#16a34a",
     marginTop: 2,
   },
+  historyActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  pdfMiniBtn: {
+    backgroundColor: "#dbeafe",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  pdfMiniBtnText: { color: "#1d4ed8", fontSize: 11, fontWeight: "bold" },
   voidBtn: {
     backgroundColor: "#fee2e2",
     paddingHorizontal: 10,
