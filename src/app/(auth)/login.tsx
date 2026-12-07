@@ -20,14 +20,30 @@ export default function KasirLoginScreen() {
   const [kasirName, setKasirName] = useState("");
   const [isRegistering, setIsRegistering] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [feedbackMsg, setFeedbackMsg] = useState<{
+    type: "error" | "success";
+    text: string;
+  } | null>(null);
+
+  const showNotification = (
+    title: string,
+    message: string,
+    type: "error" | "success" = "error",
+  ) => {
+    setFeedbackMsg({ type, text: `${title}: ${message}` });
+    if (Platform.OS !== "web") {
+      Alert.alert(title, message);
+    }
+  };
 
   const handleAuth = async () => {
+    setFeedbackMsg(null);
     const cleanEmail = email.trim();
     const cleanPassword = password.trim();
     const cleanName = kasirName.trim();
 
     if (!cleanEmail || !cleanPassword) {
-      Alert.alert(
+      showNotification(
         "Data Belum Lengkap",
         "Masukkan email dan password akun kasir.",
       );
@@ -35,7 +51,7 @@ export default function KasirLoginScreen() {
     }
 
     if (cleanPassword.length < 6) {
-      Alert.alert(
+      showNotification(
         "Password Terlalu Pendek",
         "Password minimal terdiri dari 6 karakter.",
       );
@@ -43,7 +59,7 @@ export default function KasirLoginScreen() {
     }
 
     if (isRegistering && !cleanName) {
-      Alert.alert(
+      showNotification(
         "Nama Kasir Kosong",
         "Masukkan nama kasir atau nama cabang toko thrift.",
       );
@@ -65,11 +81,12 @@ export default function KasirLoginScreen() {
         });
 
         if (error) {
-          Alert.alert("Registrasi Gagal", error.message);
+          showNotification("Registrasi Gagal", error.message, "error");
         } else {
-          Alert.alert(
-            "Akun Kasir Terdaftar!",
+          showNotification(
+            "Akun Kasir Terdaftar",
             "Silakan masuk menggunakan email dan password yang baru didaftarkan.",
+            "success",
           );
           setIsRegistering(false);
           setPassword("");
@@ -81,15 +98,16 @@ export default function KasirLoginScreen() {
         });
 
         if (error) {
-          Alert.alert("Akses Ditolak", error.message);
+          showNotification("Akses Ditolak", error.message, "error");
         } else {
           router.replace("/" as any);
         }
       }
-    } catch (err: any) {
-      Alert.alert(
+    } catch {
+      showNotification(
         "Gangguan Koneksi",
         "Gagal terhubung ke server autentikasi Supabase.",
+        "error",
       );
     } finally {
       setLoading(false);
@@ -125,6 +143,7 @@ export default function KasirLoginScreen() {
                 placeholderTextColor="#64748b"
                 value={kasirName}
                 onChangeText={setKasirName}
+                editable={!loading}
               />
             </View>
           )}
@@ -140,6 +159,7 @@ export default function KasirLoginScreen() {
               keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
+              editable={!loading}
             />
           </View>
 
@@ -153,17 +173,43 @@ export default function KasirLoginScreen() {
               onChangeText={setPassword}
               secureTextEntry
               autoCapitalize="none"
+              editable={!loading}
             />
           </View>
 
+          {feedbackMsg && (
+            <View
+              style={[
+                styles.feedbackBox,
+                feedbackMsg.type === "success"
+                  ? styles.feedbackSuccess
+                  : styles.feedbackError,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.feedbackText,
+                  feedbackMsg.type === "success"
+                    ? styles.feedbackTextSuccess
+                    : styles.feedbackTextError,
+                ]}
+              >
+                {feedbackMsg.text}
+              </Text>
+            </View>
+          )}
+
           <TouchableOpacity
-            style={[styles.primaryBtn, loading && { opacity: 0.6 }]}
+            style={[styles.primaryBtn, loading && styles.primaryBtnDisabled]}
             onPress={handleAuth}
             disabled={loading}
             activeOpacity={0.85}
           >
             {loading ? (
-              <ActivityIndicator color="#ffffff" size="small" />
+              <View style={styles.loadingRow}>
+                <ActivityIndicator color="#ffffff" size="small" />
+                <Text style={styles.primaryBtnText}>Memproses...</Text>
+              </View>
             ) : (
               <Text style={styles.primaryBtnText}>
                 {isRegistering
@@ -175,7 +221,10 @@ export default function KasirLoginScreen() {
 
           <TouchableOpacity
             style={styles.switchBtn}
-            onPress={() => setIsRegistering(!isRegistering)}
+            onPress={() => {
+              setIsRegistering(!isRegistering);
+              setFeedbackMsg(null);
+            }}
             disabled={loading}
           >
             <Text style={styles.switchText}>
@@ -254,12 +303,46 @@ const styles = StyleSheet.create({
     borderColor: "#334155",
     fontSize: 14,
   },
+  feedbackBox: {
+    padding: 12,
+    borderRadius: 10,
+    marginBottom: 12,
+    borderWidth: 1,
+  },
+  feedbackError: {
+    backgroundColor: "#450a0a",
+    borderColor: "#dc2626",
+  },
+  feedbackSuccess: {
+    backgroundColor: "#052e16",
+    borderColor: "#16a34a",
+  },
+  feedbackText: {
+    fontSize: 12,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  feedbackTextError: {
+    color: "#fca5a5",
+  },
+  feedbackTextSuccess: {
+    color: "#86efac",
+  },
   primaryBtn: {
     backgroundColor: "#2563eb",
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: "center",
     marginTop: 6,
+  },
+  primaryBtnDisabled: {
+    backgroundColor: "#1d4ed8",
+    opacity: 0.65,
+  },
+  loadingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   primaryBtnText: {
     color: "#ffffff",

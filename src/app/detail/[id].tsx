@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -9,8 +8,7 @@ import {
   Text,
   View,
 } from "react-native";
-
-const PHOTO_STORAGE_KEY = "@thriftkasir_item_photos";
+import { supabase } from "../../lib/supabase";
 
 export default function DetailScreen() {
   const router = useRouter();
@@ -24,22 +22,22 @@ export default function DetailScreen() {
   const condition = (params.condition as string) || "Grade A (No Minus)";
 
   const [photoUri, setPhotoUri] = useState<string | null>(
-    (params.photoUri as string) || null,
+    (params.image_url as string) || (params.photoUri as string) || null,
   );
 
   useEffect(() => {
     if (!params.id) return;
 
-    AsyncStorage.getItem(PHOTO_STORAGE_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const parsed: Record<string, string> = JSON.parse(raw);
-        const savedUri = parsed[String(params.id)];
-        if (savedUri) {
-          setPhotoUri(savedUri);
+    supabase
+      .from("thrift_items")
+      .select("image_url")
+      .eq("id", String(params.id))
+      .single()
+      .then(({ data }) => {
+        if (data?.image_url) {
+          setPhotoUri(data.image_url);
         }
-      })
-      .catch(() => {});
+      });
   }, [params.id]);
 
   return (
@@ -74,7 +72,7 @@ export default function DetailScreen() {
               />
               <View style={styles.photoBadge}>
                 <Text style={styles.photoBadgeText}>
-                  📸 Foto Asli Produk (Kamera Kasir)
+                  📸 Foto Cloud Produk (Supabase Storage)
                 </Text>
               </View>
             </View>

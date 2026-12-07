@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CameraType, CameraView, useCameraPermissions } from "expo-camera";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -18,8 +17,6 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { supabase } from "../lib/supabase";
 
-const PHOTO_STORAGE_KEY = "@thriftkasir_item_photos";
-
 export interface ThriftItem {
   id: string;
   title: string;
@@ -28,6 +25,7 @@ export interface ThriftItem {
   size: string;
   material: string;
   condition: string;
+  image_url?: string | null;
 }
 
 export default function AdminScreen() {
@@ -51,17 +49,7 @@ export default function AdminScreen() {
   const [cameraVisible, setCameraVisible] = useState(false);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
-  const [itemPhotos, setItemPhotos] = useState<Record<string, string>>({});
   const cameraRef = useRef<CameraView | null>(null);
-
-  // MUAT DAFTAR FOTO PRODUK YANG TERSIMPAN DI PERANGKAT
-  useEffect(() => {
-    AsyncStorage.getItem(PHOTO_STORAGE_KEY)
-      .then((raw) => {
-        if (raw) setItemPhotos(JSON.parse(raw));
-      })
-      .catch(() => {});
-  }, []);
 
   // BUKA MODAL KAMERA DENGAN PENGECEKAN PERMISSION
   const handleOpenCamera = async () => {
@@ -110,6 +98,28 @@ export default function AdminScreen() {
     }
   };
 
+  // UPLOAD FOTO LOKAL KE SUPABASE STORAGE & AMBIL PUBLIC URL
+  const uploadProductPhoto = async (localUri: string): Promise<string> => {
+    const response = await fetch(localUri);
+    const arrayBuffer = await response.arrayBuffer();
+    const filePath = `${user?.id || "kasir"}/${Date.now()}.jpg`;
+
+    const { error: uploadError } = await supabase.storage
+      .from("product-images")
+      .upload(filePath, arrayBuffer, {
+        contentType: "image/jpeg",
+        upsert: false,
+      });
+
+    if (uploadError) throw uploadError;
+
+    const { data } = supabase.storage
+      .from("product-images")
+      .getPublicUrl(filePath);
+
+    return data.publicUrl;
+  };
+
   // 1. READ (SELECT) DARI SUPABASE DENGAN PROTEKSI RLS
   const fetchCloudCatalog = useCallback(async () => {
     try {
@@ -137,7 +147,7 @@ export default function AdminScreen() {
     fetchCloudCatalog();
   };
 
-  // 2. CREATE (INSERT) BARANG THRIFT KE SUPABASE + SIMPAN URI FOTO
+  // 2. CREATE (INSERT) BARANG THRIFT KE SUPABASE + UPLOAD FOTO KE CLOUD STORAGE
   const handleAddProduct = async () => {
     if (!title.trim() || !category.trim() || !price.trim() || !size.trim()) {
       Alert.alert(
@@ -155,32 +165,26 @@ export default function AdminScreen() {
 
     setSubmitting(true);
     try {
-      const { data, error } = await supabase
-        .from("thrift_items")
-        .insert([
-          {
-            user_id: user?.id,
-            title: title.trim(),
-            category: category.trim(),
-            price: numericPrice,
-            size: size.trim().toUpperCase(),
-            material: "Cotton Premium",
-            condition: "Grade A",
-          },
-        ])
-        .select();
+      let publicImageUrl: string | null = null;
+
+      if (photoUri) {
+        publicImageUrl = await uploadProductPhoto(photoUri);
+      }
+
+      const { error } = await supabase.from("thrift_items").insert([
+        {
+          user_id: user?.id,
+          title: title.trim(),
+          category: category.trim(),
+          price: numericPrice,
+          size: size.trim().toUpperCase(),
+          material: "Cotton Premium",
+          condition: "Grade A",
+          image_url: publicImageUrl,
+        },
+      ]);
 
       if (error) throw error;
-
-      const newItemId = data?.[0]?.id;
-      if (newItemId && photoUri) {
-        const updatedPhotos = { ...itemPhotos, [String(newItemId)]: photoUri };
-        setItemPhotos(updatedPhotos);
-        await AsyncStorage.setItem(
-          PHOTO_STORAGE_KEY,
-          JSON.stringify(updatedPhotos),
-        );
-      }
 
       setTitle("");
       setCategory("");
@@ -188,7 +192,12 @@ export default function AdminScreen() {
       setSize("");
       setPhotoUri(null);
       fetchCloudCatalog();
-      Alert.alert("Berhasil", "Barang thrift & foto tersimpan ke katalog!");
+      Alert.alert(
+        "Berhasil",
+        publicImageUrl
+          ? "Barang thrift & URL foto berhasil disimpan ke Supabase!"
+          : "Barang thrift berhasil disimpan ke katalog!",
+      );
     } catch (err: any) {
       Alert.alert("Gagal Menyimpan", err.message);
     } finally {
@@ -213,6 +222,7 @@ export default function AdminScreen() {
         size: "L",
         material: "Cotton Import",
         condition: "Grade A",
+        image_url: item.thumbnail || null,
       }));
 
       const { error } = await supabase.from("thrift_items").insert(mappedItems);
@@ -257,19 +267,9 @@ export default function AdminScreen() {
     }
   };
 
-  // 4. DELETE BARANG DARI CLOUD SUPABASE + BERSIHKAN FOTO LOKAL
+  // 4. DELETE BARANG DARI CLOUD SUPABASE
   const handleDeleteProduct = async (id: string) => {
     setProducts((prev) => prev.filter((item) => item.id !== id));
-
-    if (itemPhotos[String(id)]) {
-      const updatedPhotos = { ...itemPhotos };
-      delete updatedPhotos[String(id)];
-      setItemPhotos(updatedPhotos);
-      AsyncStorage.setItem(
-        PHOTO_STORAGE_KEY,
-        JSON.stringify(updatedPhotos),
-      ).catch(() => {});
-    }
 
     try {
       const { error } = await supabase
@@ -366,7 +366,9 @@ export default function AdminScreen() {
             <View style={styles.previewBox}>
               <Image source={{ uri: photoUri }} style={styles.previewImage} />
               <View style={styles.previewMeta}>
-                <Text style={styles.previewTitle}>Foto Produk Siap</Text>
+                <Text style={styles.previewTitle}>
+                  Foto Siap Di-upload ke Cloud
+                </Text>
                 <Text style={styles.previewSub} numberOfLines={1}>
                   {photoUri}
                 </Text>
@@ -412,12 +414,12 @@ export default function AdminScreen() {
         ) : (
           products.map((item) => (
             <View key={item.id} style={styles.itemCard}>
-              {itemPhotos[String(item.id)] && (
+              {item.image_url ? (
                 <Image
-                  source={{ uri: itemPhotos[String(item.id)] }}
+                  source={{ uri: item.image_url }}
                   style={styles.itemThumb}
                 />
-              )}
+              ) : null}
 
               <View style={styles.itemInfo}>
                 <Text style={styles.itemTitle}>{item.title}</Text>
